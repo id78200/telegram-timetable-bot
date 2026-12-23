@@ -1,0 +1,10 @@
+.env
+*.env
+!.env.example
+.private/
+__pycache__/
+*.py[cod]
+*.log
+*.pid
+*.session*
+local-schedule.json
