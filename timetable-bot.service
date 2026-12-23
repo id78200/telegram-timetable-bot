@@ -8,7 +8,10 @@ Type=simple
 User=timetable-bot
 Group=timetable-bot
 WorkingDirectory=/opt/timetable-bot
+Environment=GROUP_SCHEDULE_DB=/var/lib/timetable-bot/group-schedules.sqlite3
 EnvironmentFile=/etc/timetable-bot.env
+StateDirectory=timetable-bot
+StateDirectoryMode=0700
 ExecStart=/usr/bin/python3 -B bot.py --public
 Restart=on-failure
 RestartSec=10

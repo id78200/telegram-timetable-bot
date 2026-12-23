@@ -13,6 +13,8 @@ from urllib.request import Request, urlopen
 from zoneinfo import ZoneInfo
 
 from schedule import ScheduleSource
+from group_schedule import GroupSchedules, GROUP_TYPES, command_for
+import sqlite3
 
 PAGE_SIZE = 12
 NETWORK_ERRORS = (OSError, ValueError, KeyError, TypeError)
@@ -184,7 +186,10 @@ class TrafficGate:
         return True
 
 
-def handle_update(token, update, source, today):
+def handle_update(token, update, source, today, *, group_schedules=None, username="", now=None):
+    if group_schedules is not None and (update.get("my_chat_member") or update.get("message",{}).get("chat",{}).get("type") in GROUP_TYPES):
+        group_schedules.handle(telegram_call, token, update, username, source, view, now)
+        return
     callback = update.get("callback_query")
     message = callback.get("message", {}) if callback else update.get("message", {})
     if message.get("chat", {}).get("type") != "private":
@@ -228,7 +233,7 @@ def main():
     parser = argparse.ArgumentParser(description="Universal Telegram timetable bot")
     mode = parser.add_mutually_exclusive_group(required=True)
     mode.add_argument("--private-test", action="store_true", help="Only your Telegram chat can use the bot")
-    mode.add_argument("--public", action="store_true", help="Anyone may use the bot in DM")
+    mode.add_argument("--public", action="store_true", help="Anyone may use the bot in DM; groups may opt in")
     args = parser.parse_args()
     token = os.environ.get("TELEGRAM_BOT_TOKEN")
     if not token and args.private_test:
@@ -261,17 +266,21 @@ def main():
         print(f"Откройте https://t.me/{username}?start={code} и нажмите Старт. Не передавайте ссылку другим.", flush=True)
     else:
         print(f"Бот запущен: https://t.me/{username}", flush=True)
+    try:
+        group_schedules = None if args.private_test else GroupSchedules(os.getenv("GROUP_SCHEDULE_DB", ".private/group-schedules.sqlite3"))
+    except (OSError, ValueError, sqlite3.Error):
+        raise SystemExit("Недоступно приватное хранилище групповых настроек; проверьте GROUP_SCHEDULE_DB.") from None
     offset, gate = 0, TrafficGate()
     while True:
         try:
-            updates = telegram_call(token, "getUpdates", offset=offset, timeout=25,
-                                    allowed_updates=["message", "callback_query"])
+            updates = telegram_call(token, "getUpdates", offset=offset, timeout=10 if group_schedules else 25,
+                                    allowed_updates=["message", "callback_query", "my_chat_member"] if group_schedules else ["message", "callback_query"])
         except HTTPError as error:
             if error.code in (401, 403, 404, 409):
                 raise SystemExit(f"Telegram HTTP {error.code}: проверьте токен и другие запуски.") from None
             time.sleep(3)
             continue
-        except NETWORK_ERRORS:
+        except NETWORK_ERRORS + (sqlite3.Error,):
             time.sleep(3)
             continue
         for update in updates:
@@ -279,6 +288,20 @@ def main():
             callback = update.get("callback_query")
             message = callback.get("message", {}) if callback else update.get("message", {})
             chat = message.get("chat", {})
+            if group_schedules is not None:
+                member = update.get("my_chat_member")
+                if member or (not callback and chat.get("type") in GROUP_TYPES):
+                    # Process queued opt-outs and removals even after downtime; reject stale activations.
+                    group_command = command_for(message, username)
+                    if member or message.get("migrate_to_chat_id") or (
+                            group_command and (group_command[0] == "/schedule_off" or
+                            time.time() - message.get("date", 0) <= 300) and gate.allow(chat.get("id"))):
+                        try:
+                            handle_update(token, update, source, datetime.now(timezone).date(),
+                                          group_schedules=group_schedules, username=username, now=datetime.now(timezone))
+                        except NETWORK_ERRORS + (sqlite3.Error,):
+                            print("Не удалось обработать настройку группы.", flush=True)
+                    continue
             if chat.get("type") != "private":
                 continue
             if not callback and time.time() - message.get("date", time.time()) > 300:
@@ -300,6 +323,12 @@ def main():
                 handle_update(token, update, source, datetime.now(timezone).date())
             except NETWORK_ERRORS:
                 print("Не удалось обработать обновление Telegram.", flush=True)
+        # Drain pending Telegram updates before dispatch, so queued opt-outs/revocations win.
+        if group_schedules is not None and len(updates) < 100:
+            try:
+                group_schedules.dispatch(telegram_call, token, identity["id"], source, view, datetime.now(timezone))
+            except NETWORK_ERRORS + (sqlite3.Error,):
+                print("Не удалось проверить запланированные рассылки.", flush=True)
 
 
 if __name__ == "__main__":

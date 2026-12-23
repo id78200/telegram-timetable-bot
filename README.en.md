@@ -2,9 +2,9 @@
 
 [Русская версия](README.md)
 
-A standalone template for universities, colleges, schools and courses. The bot displays timetables in private Telegram chats, with no neural networks, paid APIs or third-party Python libraries. The chat interface is currently in Russian.
+A standalone template for universities, colleges, schools and courses. The bot displays timetables in private Telegram chats and posts them to student groups explicitly configured by administrators, without third-party Python libraries. The chat interface is currently in Russian.
 
-**Features:** group search by name, partial name or faculty (including transliteration and wrong keyboard layout), a list of all groups, today/tomorrow, individual days, the current and next week, exams and consultations. Dates come from the source rather than being inferred. An authorized timetable source is required for each institution.
+**Features:** group search by name, partial name or faculty (including transliteration and wrong keyboard layout), a list of all groups, today/tomorrow, individual days, the current and next week, exams and consultations, and opt-in daily/weekly timetables in groups or separate topics. Dates come from the source rather than being inferred. An authorized timetable source is required for each institution.
 
 ## 1. Run the demonstration
 
@@ -107,15 +107,39 @@ On Windows, set configuration values in the PowerShell or service environment; d
 | `SCHEDULE_URL` | Alternative HTTPS JSON URL |
 | `CACHE_SECONDS` | Cache TTL of 30–86400 seconds, default 300 |
 | `OWNER_CHAT_ID` | Optional owner user ID for `--private-test` |
+| `GROUP_SCHEDULE_DB` | Private SQLite subscription file, `--public` only |
 
-## 4. Persistent Linux deployment
+## 4. Add the bot to a student group
+
+**For students.** Find the running bot by username in Telegram, open its profile and select Add to group (or open your group's member list and add it). Choose only your student group where adding bots is permitted. The bot normally does not need administrator rights; it needs membership and permission to send text messages. If members cannot send messages, the group's administrator should grant only the needed sending permissions. Do not grant unrelated powers like deleting messages or inviting users. Adding the bot alone does not activate recurring posts.
+
+A group administrator can issue the following command in the desired group or forum topic from their own non-anonymous account. Replace `ExampleBot` with your actual bot username and `ИТ-101` with your timetable group's exact display name or stable ID (quote names containing spaces). Examples:
+
+```text
+/schedule@ExampleBot it-101 daily today 08:00
+/schedule@ExampleBot it-101 daily tomorrow 20:00
+/schedule@ExampleBot it-101 daily current 08:00
+/schedule@ExampleBot it-101 weekly current mon 08:00
+/schedule@ExampleBot it-101 weekly next sun 18:00
+```
+
+- `daily` posts every day; `weekly` posts once a week. Both support `today`, `tomorrow`, `current` (current week) and `next` (next week).
+- For `weekly`, add `mon`, `tue`, `wed`, `thu`, `fri`, `sat` or `sun` before the time. Times use 24-hour `HH:MM`, in **BOT_TIMEZONE** (Europe/Moscow by default). A new subscription applies from the next eligible time; missed days are not backfilled.
+- `/schedule@ExampleBot`: help/settings; `/schedule_status@ExampleBot`: status; `/schedule_off@ExampleBot`: turn off (administrator). To change settings, repeat the configuration command. Ordinary group members can request `/today@ExampleBot`, `/tomorrow@ExampleBot`, `/week@ExampleBot` or `/nextweek@ExampleBot` after a timetable group is configured. These commands do not change the subscription. Forum topic commands and automatic messages stay in that topic; configure each topic independently.
+- If commands fail, check that joining groups is enabled for the bot in [BotFather](https://t.me/BotFather) (`/setjoingroups`), it is not blocked, its sending permissions and username are correct, and the configuring user is a non-anonymous administrator. The bot verifies administrator status via `getChatAdministrators`.
+
+**For bot operators.** Use `--public`, enable joining groups via BotFather `/setjoingroups`, and leave Group Privacy (`/setprivacy`) **enabled**; the bot ignores ordinary group conversation. In BotFather `/setcommands`, optionally register `schedule`, `schedule_status`, `schedule_off`, `today`, `tomorrow`, `week`, `nextweek` alongside `start`, `group`. Group subscriptions exist only in `--public`; `--private-test` ignores all groups. To test group delivery, use a separate test bot, your own closed group and separate database. Verify opt-in, delivery, restart, non-admin denial and opt-out before making that bot public. Never share a bot token.
+
+The SQLite database stores only destination chat/topic IDs, timetable group ID, schedule mode/time and technical attempt dates. It stores no user IDs or conversation text. Default `.private/group-schedules.sqlite3`; configure `GROUP_SCHEDULE_DB` in a private directory (`0700` directory, `0600` file on Unix). Never publish or commit the database. Restarting with the same database preserves subscriptions. Bot removal and group-to-supergroup migration clear settings; an administrator must configure the new group explicitly. Delivery runs within five minutes of the target time while the process is available. The bot reserves delivery before sending; uncertain failures or partial multi-part sends are not blindly repeated. When the source fails, the occurrence is skipped, never fabricated. Larger deployments must respect Telegram limits: at most 1,000 subscriptions, eight topics per chat, up to 20 due deliveries per pass, and long schedules are split into up to eight messages with an explicit truncation notice when necessary.
+
+## 5. Persistent Linux deployment
 
 The template uses long polling; no inbound port or public IP is needed. Permit outbound HTTPS to `api.telegram.org` and the authorized schedule source. Test with a separate bot first.
 
 Example for Linux administrators using systemd (`timetable-bot.service`):
 
 1. Create a dedicated, unprivileged user and group `timetable-bot`, without interactive login. Install Python 3.10+ and `tzdata` using the distribution's official package manager.
-2. Place `bot.py`, `schedule.py` and normalized JSON (if needed) in `/opt/timetable-bot`. Use verified files only; grant the service read access but not permission to change source code.
+2. Place `bot.py`, `schedule.py`, `group_schedule.py` and normalized JSON (if needed) in `/opt/timetable-bot`. Use verified files only; grant the service read access but not permission to change source code.
 3. Create `/etc/timetable-bot.env` based on `.env.example`, with the real token and source settings, without placeholders. Owner root, mode `0600`; systemd reads it and passes the variables to the process. Do not commit the configuration file.
 4. Install and start the service. These commands require authorized administrator access to **your** server:
 
@@ -127,13 +151,13 @@ sudo systemctl status timetable-bot.service
 sudo journalctl -u timetable-bot.service -n 50
 ```
 
-Stop the previous bot instance before switching. Check Telegram replies, compare them against the official timetable, and monitor errors. Update the source code after tests, then `sudo systemctl restart timetable-bot.service`. For local schedule files, prefer atomic replacement by a separate authorized updater. `ProtectSystem=strict` makes the service read-only; a custom adapter that requires writing should receive only the specifically approved paths.
+Stop the previous bot instance before switching. Check Telegram replies, compare them against the official timetable, and monitor errors. Update the source code after tests, then `sudo systemctl restart timetable-bot.service`. For local schedule files, prefer atomic replacement by a separate authorized updater. The service creates its private `StateDirectory=timetable-bot` for SQLite, using `/var/lib/timetable-bot/group-schedules.sqlite3` by default. `ProtectSystem=strict` keeps the other code read-only; do not override the database path to an inaccessible directory.
 
-## 5. Security and limitations
+## 6. Security and limitations
 
-- The bot only handles private chats, verifies the sender and limits each chat to 8 operations per 10 seconds, with a bound of 4096 active keys in memory. It keeps no stored message history. Public access must be explicitly enabled using `--public`.
+- The bot verifies personal-message senders and administrator permissions for group subscriptions, and limits each chat to 8 operations per 10 seconds, with a bound of 4096 active keys in memory. It keeps no stored message history. Public access must be explicitly enabled using `--public`.
 - Use official data in accordance with its terms. Do not publish restricted timetables or students' private information. Never log URLs with secrets, commit tokens to GitHub or use somebody else's token. Revoke a compromised token in BotFather.
-- This project does not support webhooks, reminders, change notifications or multiple simultaneous polling instances. When a source fails, stale data is not shown as fresh; verify real delivery in your infrastructure.
+- This project does not support webhooks, personal reminders, change notifications or multiple simultaneous polling instances. When a source fails, stale data is not shown as fresh; verify real delivery in your infrastructure.
 - Run tests with `python3 -B -m unittest -v` / `py -3 -B -m unittest -v`. Telegram calls are mocked; no HTTP source is contacted by tests. A live test using your own test bot is required before publication. Add tests for date changes, source failures and matching official timetables whenever you add an adapter.
 
 ## License
