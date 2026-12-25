@@ -53,6 +53,7 @@ class Group:
     faculty: str
     lessons: tuple[Event, ...]
     exams: tuple[Event, ...]
+    campus: str = ""
 
 
 def parse_event(item, exam=False):
@@ -89,7 +90,8 @@ def parse_timetable(raw):
         groups[group_id] = Group(group_id, string(item.get("name"), "name", 100, True),
                                   string(item.get("faculty", ""), "faculty", 100),
                                   tuple(sorted((parse_event(e) for e in lessons), key=sort_key)),
-                                  tuple(sorted((parse_event(e, True) for e in exams), key=sort_key)))
+                                  tuple(sorted((parse_event(e, True) for e in exams), key=sort_key)),
+                                  string(item.get("campus", ""), "campus", 100))
     return groups
 
 
@@ -140,14 +142,14 @@ def demo(today):
     """Fictional data, useful for an offline smoke test on any date."""
     events = [{"date": (today + timedelta(days=n)).isoformat(), "pair": 1,
                "start": "09:00", "end": "10:30", "subject": subject,
-               "kind": "Лекция", "room": "Аудитория 101"}
+               "kind": "Лекция", "room": "Аудитория 101", "teacher": "Примеров Иван Иванович"}
               for n, subject in ((0, "Математика"), (1, "Программирование"), (7, "Физика"))]
     exams = [{"date": (today + timedelta(days=14)).isoformat(), "start": "10:00", "end": "11:30",
               "subject": "Математика", "kind": "Экзамен", "room": "Аудитория 102"}]
-    return {"version": 1, "groups": [{"id": "it-101", "name": "ИТ-101", "faculty": "Информатика",
+    return {"version": 1, "groups": [{"id": "it-101", "name": "ИТ-101", "faculty": "Информатика", "campus": "Кампус A",
                                     "lessons": events, "exams": exams},
                                    {"id": "it-102", "name": "ИТ-102", "faculty": "Информатика"},
-                                   {"id": "me-101", "name": "МЕ-101", "faculty": "Механика"}]}
+                                   {"id": "me-101", "name": "МЕ-101", "faculty": "Механика", "campus": "Кампус B"}]}
 
 
 if __name__ == "__main__":

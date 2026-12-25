@@ -10,3 +10,10 @@ __pycache__/
 local-schedule.json
 *.sqlite3
 *.sqlite3-*
+# Private timetable inputs/exports and virtualenv (never commit these).
+*.xls
+*.xlsx
+*.ics
+*.png
+*.json.tmp
+.venv/

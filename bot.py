@@ -15,6 +15,9 @@ from zoneinfo import ZoneInfo
 from schedule import ScheduleSource
 from group_schedule import GroupSchedules, GROUP_TYPES, command_for
 import sqlite3
+from hashlib import sha256
+from urllib.parse import urlsplit
+from features import teacher_index, teacher_key, calendar_ics, timetable_png
 
 PAGE_SIZE = 12
 NETWORK_ERRORS = (OSError, ValueError, KeyError, TypeError)
@@ -57,9 +60,42 @@ def search_prompt():
 
 
 def menu(group_id):
+    rows = [[button("Расписание", f"schedule:{group_id}")],
+            [button("Календарь и фото", f"export:{group_id}")],
+            [button("Преподаватели", "teachers:"), button("Другая группа", "search:")],
+            [button("О проекте", "about:")]]
+    url = os.getenv("MINI_APP_URL", "")
+    parsed = urlsplit(url)
+    if parsed.scheme == "https" and parsed.hostname and not parsed.username and not parsed.password:
+        rows.append([{"text":"Мини-приложение", "web_app":{"url":url}}])
+    return rows
+
+
+def schedule_menu(group_id):
     return [[button("Сегодня", f"today:{group_id}"), button("Завтра", f"tomorrow:{group_id}")],
             [button("Выбрать день", f"days:0:{group_id}"), button("На неделю", f"week:0:{group_id}")],
-            [button("Экзамены", f"exams:{group_id}")], [button("Найти другую группу", "search:")]]
+            [button("Экзамены", f"exams:{group_id}")], [button("Назад", f"menu:{group_id}")]]
+
+
+def teacher_id(name):
+    return sha256(teacher_key(name).encode()).hexdigest()[:16]
+
+
+def teacher_search(groups, query):
+    index = teacher_index(groups)
+    q = teacher_key(query)
+    if not q:
+        return "Введите /teacher Фамилия (например, /teacher Иванов).", [[button("Назад", "search:")]]
+    matches = [name for name in index if q in teacher_key(name)]
+    return ("Выберите преподавателя (максимум 20 результатов)." if matches else "Преподаватель не найден в доступном расписании."), [[button(name,f"teach:0:{teacher_id(name)}")] for name in matches[:20]] + [[button("Другой поиск", "teachers:")]]
+
+
+def send_file(token, chat_id, filename, content, mime):
+    boundary = secrets.token_hex(16)
+    body=(f'--{boundary}\r\nContent-Disposition: form-data; name="chat_id"\r\n\r\n{chat_id}\r\n--{boundary}\r\nContent-Disposition: form-data; name="document"; filename="{filename}"\r\nContent-Type: {mime}\r\n\r\n').encode()+content+f'\r\n--{boundary}--\r\n'.encode()
+    req=Request(f"https://api.telegram.org/bot{token}/sendDocument",data=body,headers={"Content-Type":f"multipart/form-data; boundary={boundary}"})
+    with urlopen(req,timeout=40) as response:
+        if not json.load(response).get("ok"): raise OSError("Telegram rejected document")
 
 
 def search(groups, query, page=0, all_groups=False):
@@ -78,7 +114,7 @@ def search(groups, query, page=0, all_groups=False):
             return 1
         if any(n in a for a in names for n in needles):
             return 2
-        if any(n in a for a in aliases(g.faculty) for n in needles):
+        if any(n in a for a in (aliases(g.faculty) | aliases(g.campus)) for n in needles):
             return 3
         return 4
     ranked = sorted(groups.values(), key=lambda g: (rank(g), g.name, g.id))
@@ -131,6 +167,21 @@ def view(groups, data, today):
     action, _, args = data.partition(":")
     if action == "search":
         return search(groups, args)
+    if action == "about":
+        return "Универсальный шаблон расписания. MIT © 2026 id78200\nhttps://github.com/id78200/telegram-timetable-bot", [[button("Назад", "search:")]]
+    if action == "teachers":
+        return teacher_search(groups,args)
+    if action == "teach":
+        week, key = args.split(":",1)
+        if week not in ("0","1"): return teacher_search(groups, "")
+        monday=today-timedelta(days=today.weekday())+timedelta(weeks=int(week))
+        for name, entries in teacher_index(groups).items():
+            if teacher_id(name)!=key: continue
+            lines=[name, f"{monday:%d.%m}–{monday+timedelta(days=6):%d.%m}"]
+            lines += [f"{e.day:%d.%m} · {e.start}–{e.end} · {g}\n{e.subject} · {e.room}" for g,e in entries if monday<=e.day<=monday+timedelta(days=6)]
+            if len(lines)==2: lines.append("Нет опубликованных занятий.")
+            return "\n\n".join(lines), [[button("Следующая неделя" if week=="0" else "Текущая неделя", f"teach:{1-int(week)}:{key}")],[button("Назад","teachers:")]]
+        return teacher_search(groups,"")
     if action == "all":
         return search(groups, "", int(args), True)
     if action == "page":
@@ -145,6 +196,10 @@ def view(groups, data, today):
         return search_prompt()
     if action == "menu":
         return f"Группа {group.name}", menu(group_id)
+    if action == "schedule":
+        return f"{group.name} · Расписание", schedule_menu(group_id)
+    if action == "export":
+        return f"{group.name} · Выберите формат", [[button("Фото сегодня", f"png:0:{group_id}"),button("Фото недели", f"png:1:{group_id}")],[button("Календарь сегодня", f"ics:0:{group_id}"),button("Календарь недели", f"ics:1:{group_id}")],[button("Назад", f"menu:{group_id}")]]
     if action == "exams":
         return events_text(group, "Экзамены и консультации", [e for e in group.exams if e.day >= today]), menu(group_id)
     if action in ("today", "tomorrow", "date"):
@@ -205,13 +260,35 @@ def handle_update(token, update, source, today, *, group_schedules=None, usernam
         command = command.split("@", 1)[0]
         if command in ("/start", "/group"):
             data = "search:" + group.strip()
+        elif command == "/teacher" and len(group.encode("utf-8")) <= 40:
+            data = "teachers:" + group.strip()
         elif not command.startswith("/") and len(raw.encode("utf-8")) <= 40:
             data = "search:" + raw.strip()
         else:
             return
     chat_id = message["chat"]["id"]
     try:
-        text, rows = view(source.load(), data, today)
+        groups = source.load()
+        if callback and data.startswith(("png:","ics:")):
+            action, week, group_id = data.split(":",2)
+            group = groups[group_id]
+            if week not in ("0","1"): raise ValueError("Invalid period")
+            start=today if week=="0" else today-timedelta(days=today.weekday())
+            end=start+timedelta(days=6 if week=="1" else 0)
+            events=[e for e in (*group.lessons,*group.exams) if start<=e.day<=end]
+            try:
+                if action=="png": send_file(token,chat_id,"schedule.png",timetable_png(group,events),"image/png")
+                else: send_file(token,chat_id,"schedule.ics",calendar_ics(group,events,os.getenv("BOT_TIMEZONE","Europe/Moscow")),"text/calendar")
+                return
+            except ImportError:
+                text,rows="Установите зависимости для фото (requirements.txt).",menu(group_id)
+            except (ValueError,OSError):
+                text,rows="Не удалось отправить файл. Выберите текстовое расписание.",menu(group_id)
+        else:
+            text, rows = view(groups, data, today)
+            if data.startswith("search:") and "не найдена" in text and teacher_key(data[7:]):
+                candidate, alternatives = teacher_search(groups,data[7:])
+                if "Выберите" in candidate: text, rows = candidate, alternatives
     except NETWORK_ERRORS:
         text = "Не удалось получить расписание. Попробуйте позже."
         retry = data if 1 <= len(data.encode("utf-8")) <= 64 else "search:"
