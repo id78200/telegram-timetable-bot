@@ -2,13 +2,48 @@
 
 [Русская версия](README.md)
 
-A standalone template for universities, colleges, schools and courses. The bot displays timetables in private Telegram chats and posts them to student groups explicitly configured by administrators, without third-party Python libraries. The chat interface is currently in Russian.
+A standalone template for universities, colleges, schools and courses. The bot displays timetables in private Telegram chats and posts them to student groups explicitly configured by administrators, with a standard-library core and optional feature dependencies. The chat interface is currently in Russian.
 
 **Features:** group search by name, partial name or faculty (including transliteration and wrong keyboard layout), a list of all groups, today/tomorrow, individual days, the current and next week, exams and consultations, and opt-in daily/weekly timetables in groups or separate topics. Dates come from the source rather than being inferred. An authorized timetable source is required for each institution.
 
+## New in 1.2.0
+
+- Compact schedule, calendar/photo, instructor and group navigation; existing opt-in group subscriptions remain compatible.
+- `/teacher Surname` searches every available group; browse current and next weeks. Plain text also falls back to instructor search if no group is found. Initials merge with a full name only when exactly one match exists.
+- Timed ICS events use UTC instants derived from `BOT_TIMEZONE`; weekly PNG uses horizontal columns and excludes empty days. The bot sends exports as chat documents.
+- Mini App with campus and group filters, instructor search, day/week/exam views and light/dark theme. It reads the same public JSON source as the bot.
+
+### Optional dependencies
+
+```sh
+python3 -m pip install -r requirements.txt
+python3 -B -m unittest -v
+```
+
+`openpyxl` reads XLSX, `xlrd` reads XLS, `Pillow` creates PNG. For Cyrillic PNG text, install DejaVu Sans (`fonts-dejavu-core` on Debian/Ubuntu) or set `TIMETABLE_FONT` to a local TrueType font. Text schedules, the web UI and ICS work without optional packages; Excel and PNG require their corresponding libraries.
+
+### Mini App
+
+```sh
+export SCHEDULE_FILE=local-schedule.json
+python3 webapp.py --port 8080
+```
+
+Open `http://127.0.0.1:8080`. To use Telegram, place your own HTTPS reverse proxy/domain in front of this server (with request and response size/rate limits) and set `MINI_APP_URL=https://example.org/` in the bot environment. Optionally configure a menu button through BotFather. The code does not automatically configure HTTPS or BotFather. This is a public read-only app, not an authenticated timetable portal: expose **only** authorized public timetables, never user IDs, secrets, or private student files. The bot and web process independently reload the same JSON source on TTL; they do not share user records. `/calendar.ics?group=it-101` provides a stable URL for full published group schedule subscriptions; the calendar client controls refresh cadence. Web export links depend on client support for downloads inside Telegram; direct bot documents provide an alternative.
+
+### Excel import
+
+```sh
+python3 spreadsheet_import.py input.xlsx local-schedule.json
+```
+
+Supports `.xlsx` and `.xls`, Russian or English headers in arbitrary order in the first 30 rows of each sheet. Required columns: group, date, start, end, subject. Optional columns: faculty, campus, kind, room, teacher, pair. Dates: YYYY-MM-DD or DD.MM.YYYY; time: HH:MM. One row per dated lesson. Invalid data rows reject the import and leave the previous JSON untouched. Merged timetable grids, diagonal parity charts, non-evaluated formula cells, and undated schedules must be normalized beforehand. Arbitrary Excel layouts are not guaranteed. The sample and test workbooks are synthetic.
+
+See [CHANGELOG](CHANGELOG.md). Original project: [id78200/telegram-timetable-bot](https://github.com/id78200/telegram-timetable-bot). MIT, Copyright © 2026 id78200. MIT permits commercial use provided the license and copyright notice are retained.
+
 ## 1. Run the demonstration
 
-You need Python **3.10+**, internet access for Telegram and an installed IANA timezone database (Linux: the `tzdata` package; Windows: if absent, the official Python `tzdata` package). No other Python dependencies are required. Create a separate test bot using the official [@BotFather](https://t.me/BotFather): `/newbot`, select a name and username. Do not use a production bot. Never share the token.
+You need Python **3.10+**, internet access for Telegram and an installed IANA timezone database (Linux: the `tzdata` package; Windows: if absent, the official Python `tzdata` package). No other Python dependencies are required for the core bot. Create a separate test bot using the official [@BotFather](https://t.me/BotFather): `/newbot`, select a name and username. Do not use a production bot. Never share the token.
 
 Open a terminal **in the repository directory** and run (Linux/macOS):
 

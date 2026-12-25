@@ -16,7 +16,7 @@ class BotTest(unittest.TestCase):
         for query in ('ИТ-101', 'ит101', 'it101', 'bn101'):
             text, rows = search(self.groups, query)
             self.assertEqual(text, 'Группа ИТ-101')
-            self.assertEqual(rows[0][0]['callback_data'], 'today:it-101')
+            self.assertEqual(rows[0][0]['callback_data'], 'schedule:it-101')
 
     def test_partial_faculty_and_all(self):
         text, rows = search(self.groups, 'ИТ')
